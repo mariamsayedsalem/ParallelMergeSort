@@ -13,7 +13,7 @@ public class SortValidationTest {
     public static void main(String[] args) {
         Map<String, SortAlgorithm> sorters = new LinkedHashMap<>();
         sorters.put("Sequential", new SequentialMergeSort());
-        // sorters.put("Parallel", new ParallelMergeSort());
+        sorters.put("Parallel", new ParallelMergeSort());
 
         check("empty", ArrayGenerator.empty(), sorters);
         check("single", ArrayGenerator.single(42), sorters);
