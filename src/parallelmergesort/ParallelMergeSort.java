@@ -3,19 +3,10 @@
  * Click nbfs://nbhost/SystemFileSystem/Templates/Classes/Main.java to edit this template
  */
 package parallelmergesort;
-
 import java.util.concurrent.ForkJoinPool;
 import java.util.concurrent.RecursiveAction;
 
-/**
- * Parallel merge sort using the Fork/Join framework.
- *
- * Design:
- *  - One shared auxiliary array (allocated once) -> no per-call copying/allocation.
- *  - Each task works on a disjoint range [left, right], so there are no races.
- *  - Below THRESHOLD we fall back to the sequential merge sort to avoid
- *    task-creation overhead (task explosion).
- */
+ // Parallel merge sort using the Fork/Join framework.
 public class ParallelMergeSort implements SortAlgorithm {
 
     public static final int DEFAULT_THRESHOLD = 8_192;
@@ -43,8 +34,12 @@ public class ParallelMergeSort implements SortAlgorithm {
         if (array == null || array.length <= 1) {
             return;
         }
+
         int[] aux = new int[array.length];
-        pool.invoke(new SortTask(array, aux, 0, array.length - 1, threshold));
+
+        pool.invoke(new SortTask(
+                array, aux, 0, array.length - 1, threshold, null
+        ));
     }
 
     public int getThreshold() {
@@ -67,25 +62,44 @@ public class ParallelMergeSort implements SortAlgorithm {
         private final int right;
         private final int threshold;
 
-        SortTask(int[] array, int[] aux, int left, int right, int threshold) {
+        // VISUALIZER: receives sorting steps
+        private final SortStepListener listener;
+
+        SortTask(int[] array, int[] aux, int left, int right,
+                 int threshold, SortStepListener listener) {
             this.array = array;
             this.aux = aux;
             this.left = left;
             this.right = right;
             this.threshold = threshold;
+            this.listener = listener;
         }
 
         @Override
         protected void compute() {
             int size = right - left + 1;
+
             if (size <= threshold) {
-                sequentialSort(array, aux, left, right);
+                sequentialSort(array, aux, left, right, listener);
                 return;
             }
 
             int mid = left + (right - left) / 2;
-            SortTask leftTask = new SortTask(array, aux, left, mid, threshold);
-            SortTask rightTask = new SortTask(array, aux, mid + 1, right, threshold);
+
+            // VISUALIZER: show division
+            if (listener != null) {
+                listener.onStep(
+                        array.clone(), left, mid, right, -1, "DIVIDE"
+                );
+            }
+
+            SortTask leftTask = new SortTask(
+                    array, aux, left, mid, threshold, listener
+            );
+
+            SortTask rightTask = new SortTask(
+                    array, aux, mid + 1, right, threshold, listener
+            );
 
             leftTask.fork();
             rightTask.compute();
@@ -94,28 +108,41 @@ public class ParallelMergeSort implements SortAlgorithm {
             if (array[mid] <= array[mid + 1]) {
                 return;
             }
-            merge(array, aux, left, mid, right);
+
+            merge(array, aux, left, mid, right, listener);
         }
     }
 
-    private static void sequentialSort(int[] array, int[] aux, int left, int right) {
+    // Original sequential sorting method
+    private static void sequentialSort(
+            int[] array, int[] aux, int left, int right) {
+
         if (left >= right) {
             return;
         }
+
         int mid = left + (right - left) / 2;
+
         sequentialSort(array, aux, left, mid);
         sequentialSort(array, aux, mid + 1, right);
+
         if (array[mid] <= array[mid + 1]) {
             return;
         }
+
         merge(array, aux, left, mid, right);
     }
 
-    private static void merge(int[] array, int[] aux, int left, int mid, int right) {
+    // Original merge method
+    private static void merge(
+            int[] array, int[] aux, int left, int mid, int right) {
+
         System.arraycopy(array, left, aux, left, right - left + 1);
+
         int i = left;
         int j = mid + 1;
         int k = left;
+
         while (i <= mid && j <= right) {
             if (aux[i] <= aux[j]) {
                 array[k++] = aux[i++];
@@ -123,8 +150,94 @@ public class ParallelMergeSort implements SortAlgorithm {
                 array[k++] = aux[j++];
             }
         }
+
         while (i <= mid) {
             array[k++] = aux[i++];
         }
     }
+
+    //visualizer sec
+    public void sortWithSteps(int[] array, SortStepListener listener) {
+        if (array == null || array.length <= 1) {
+            return;
+        }
+
+        int[] aux = new int[array.length];
+
+        pool.invoke(new SortTask(
+                array, aux, 0, array.length - 1, threshold, listener
+        ));
+    }
+
+    private static void sequentialSort(
+            int[] array, int[] aux,
+            int left, int right, SortStepListener listener) {
+
+        if (left >= right) {
+            return;
+        }
+
+        int mid = left + (right - left) / 2;
+
+        if (listener != null) {
+            listener.onStep(
+                    array.clone(), left, mid, right, -1, "DIVIDE"
+            );
+        }
+
+        sequentialSort(array, aux, left, mid, listener);
+        sequentialSort(array, aux, mid + 1, right, listener);
+
+        if (array[mid] <= array[mid + 1]) {
+            return;
+        }
+
+        merge(array, aux, left, mid, right, listener);
+    }
+
+    private static void merge(
+            int[] array, int[] aux,
+            int left, int mid, int right, SortStepListener listener) {
+
+        System.arraycopy(array, left, aux, left, right - left + 1);
+
+        if (listener != null) {
+            listener.onStep(
+                    array.clone(), left, mid, right, -1, "MERGE"
+            );
+        }
+
+        int i = left;
+        int j = mid + 1;
+        int k = left;
+
+        while (i <= mid && j <= right) {
+            if (aux[i] <= aux[j]) {
+                array[k] = aux[i++];
+            } else {
+                array[k] = aux[j++];
+            }
+
+            if (listener != null) {
+                listener.onStep(
+                        array.clone(), left, mid, right, k, "WRITE"
+                );
+            }
+
+            k++;
+        }
+
+        while (i <= mid) {
+            array[k] = aux[i++];
+
+            if (listener != null) {
+                listener.onStep(
+                        array.clone(), left, mid, right, k, "WRITE"
+                );
+            }
+
+            k++;
+        }
+    }
 }
+
